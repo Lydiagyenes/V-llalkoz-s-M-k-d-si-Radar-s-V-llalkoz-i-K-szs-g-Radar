@@ -89,8 +89,46 @@ svg.radar text{fill:var(--ink);font-family:var(--sans)}
 .focus p{margin:4px 0}
 .focus .step{background:var(--chip);border-radius:10px;padding:8px 12px;margin-top:8px}
 .focus ul{margin:6px 0 0;padding-left:20px;color:var(--muted);font-size:.92rem}
+input.txt{width:100%;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+input.txt:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.print-only{display:none}
 textarea{width:100%;min-height:96px;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);resize:vertical}
 .note{font-size:.82rem;color:var(--muted);margin-top:24px}
+
+/* ---------- PDF / nyomtatás ---------- */
+@media print{
+  @page{size:A4;margin:14mm 14mm 16mm}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  html,body{background:#fff !important}
+  body{font-size:10.5pt;line-height:1.45}
+  body::before{display:none}
+  .wrap{max-width:none;padding:0}
+  header.hero,.actions,.note,.bar-sticky,#formView,#nameCard,.screen-only,#diag{display:none !important}
+  .print-only{display:block}
+  #results{display:block !important}
+  .card{box-shadow:none;break-inside:avoid;page-break-inside:avoid;margin:0 0 5mm;padding:4mm 5mm}
+  .radars{display:block}
+  .radars .card{margin:0 0 5mm}
+  svg.radar{max-width:112mm;margin:0 auto}
+  .arow{padding:2px 0;font-size:9.5pt}
+  .card h2,.card h3{margin-bottom:2mm}
+  .item,.focus,.arow{break-inside:avoid}
+  .focus{margin:3mm 0;padding:1mm 0 1mm 3mm}
+  .focus .step{padding:1.5mm 3mm;margin-top:1.5mm}
+  .focus ul{font-size:9pt;margin:1.5mm 0 0}
+  .item{margin:3mm 0}
+  .kpi strong{font-size:16pt}
+  .ph-title{font-family:var(--serif);font-size:19pt;line-height:1.2;color:var(--ink)}
+  .ph-meta{color:var(--muted);margin:1mm 0 4mm;padding-bottom:3mm;border-bottom:2px solid var(--accent)}
+  .pd{white-space:pre-wrap;padding:3mm 4mm;background:var(--chip);border-radius:3mm}
+  .pa-sec{break-before:page}
+  .pa-sec h2{font-family:var(--serif);font-weight:400;font-size:15pt;margin:0 0 1mm}
+  .pa-legend{margin:0 0 3mm;color:var(--muted);font-size:8.5pt}
+  .pa-area{break-inside:avoid;margin:0 0 3mm}
+  .pa-area h4{display:flex;justify-content:space-between;margin:0 0 1mm;padding-bottom:1mm;font-size:10.5pt;border-bottom:1.5px solid var(--accent)}
+  .pa-row{display:grid;grid-template-columns:1fr 12mm;gap:4mm;font-size:9pt;line-height:1.3;padding:.7mm 0;border-bottom:.5px solid var(--line)}
+  .pa-row b{text-align:right}
+}
 @media (max-width:680px){
   .radars,.pillars{grid-template-columns:1fr}
   .kpi strong{font-size:1.25rem}
@@ -122,17 +160,26 @@ textarea{width:100%;min-height:96px;font:inherit;padding:10px 12px;border-radius
   </div>
 
   <div id="results" aria-live="polite">
+    <div class="print-only" id="printHead"></div>
     <div class="card" id="overview"></div>
     <div class="radars" id="radars"></div>
     <div class="card" id="strengths"></div>
     <div class="card" id="focusCard"></div>
     <div class="card">
       <h3>A te diagnózis-mondatod</h3>
-      <p class="hint" style="margin-top:0">Ez egy javaslat a kiindulóponthoz, nyugodtan írd át a saját szavaiddal.</p>
+      <p class="hint screen-only" style="margin-top:0">Ez egy javaslat a kiindulóponthoz, nyugodtan írd át a saját szavaiddal.</p>
       <textarea id="diag" aria-label="Diagnózis-mondat"></textarea>
+      <div class="print-only pd" id="printDiag"></div>
     </div>
+    <div class="card" id="nameCard">
+      <h3>Mentés PDF-be</h3>
+      <p class="hint" style="margin-top:0">A PDF tartalmazza a két pókhálót, az erősségeidet, a fókuszterületeidet, a diagnózis-mondatodat és az összes válaszodat. Ha szeretnéd, add meg a neved, ez bekerül a fejlécbe (nem kötelező).</p>
+      <input class="txt" id="pName" type="text" autocomplete="name" maxlength="80" placeholder="Neved (nem kötelező)" aria-label="Neved a PDF fejlécéhez">
+    </div>
+    <div class="print-only" id="printAnswers"></div>
     <div class="actions">
-      <button class="btn" id="btnReroll" type="button">Másik megfogalmazás</button>
+      <button class="btn" id="btnPdf" type="button">PDF letöltése</button>
+      <button class="btn ghost" id="btnReroll" type="button">Másik megfogalmazás</button>
       <button class="btn ghost" id="btnBack" type="button">Vissza a kérdőívhez</button>
       <button class="btn ghost" id="btnReset2" type="button">Újrakezdés</button>
     </div>
@@ -745,6 +792,35 @@ $('#btnBack').addEventListener('click', () => {
   $('#results').style.display = 'none'; $('#formView').style.display = '';
   window.scrollTo({ top: 0 });
 });
+
+/* ---------- PDF export (a böngésző nyomtatási funkciójával, "Mentés PDF-ként") ---------- */
+const ORIG_TITLE = document.title;
+function slugify(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+function todayParts() {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  return { iso: d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()), hu: d.getFullYear() + '. ' + z(d.getMonth() + 1) + '. ' + z(d.getDate()) + '.' };
+}
+function buildAnswersHtml() {
+  return compute().map(r => {
+    const legend = r.sec.scale.map((t, i) => (i + 1) + ' = ' + t.split(':')[0]).join(' · ');
+    return `<section class="pa-sec"><h2>${esc(r.sec.title)}: a válaszaid</h2><p class="pa-legend">${esc(legend)}</p>` +
+      r.areas.map(a => `<div class="pa-area"><h4><span>${esc(a.name)}</span><span>${fmt(a.avg)}</span></h4>` +
+        a.qs.map((q, qi) => `<div class="pa-row"><span>${esc(q)}</span><b>${a.sc[qi]}</b></div>`).join('') + `</div>`).join('') +
+      `</section>`;
+  }).join('');
+}
+function fillPrintExtras() {
+  if ($('#results').style.display !== 'block' || answeredCount() < TOTAL) return;
+  const name = $('#pName').value.trim(), t = todayParts();
+  $('#printHead').innerHTML = `<div class="ph-title">Vállalkozás Működési Radar és Vállalkozói Készség Radar</div>` +
+    `<div class="ph-meta">${name ? '<b>' + esc(name) + '</b> · ' : ''}${t.hu}</div>`;
+  $('#printDiag').textContent = $('#diag').value;
+  $('#printAnswers').innerHTML = buildAnswersHtml();
+  document.title = 'Vallalkozoi-radar' + (name && slugify(name) ? '-' + slugify(name) : '') + '-' + t.iso;
+}
+window.addEventListener('beforeprint', fillPrintExtras);
+window.addEventListener('afterprint', () => { document.title = ORIG_TITLE; });
+$('#btnPdf').addEventListener('click', () => { fillPrintExtras(); window.print(); });
 
 renderForm();
 </script>
